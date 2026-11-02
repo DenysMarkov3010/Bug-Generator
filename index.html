@@ -22,6 +22,7 @@
     </div>
     <nav class="nav">
       <button class="nav-item active" id="nav-report"   onclick="showPage('report')">📝 &nbsp;Report</button>
+      <button class="nav-item"        id="nav-inbox"    onclick="showPage('inbox')" style="display:none">📥 &nbsp;Inbox <span class="inbox-badge" id="inboxBadge" style="display:none">0</span></button>
       <button class="nav-item"        id="nav-template" onclick="showPage('template')">📋 &nbsp;Template</button>
       <button class="nav-item"        id="nav-setup"    onclick="showPage('setup')"> ⚙️ &nbsp;Setup</button>
       <button class="nav-item"        id="nav-history"  onclick="showPage('history')">🕓 &nbsp;History</button>
@@ -45,6 +46,12 @@
     <div class="page active" id="page-report">
       <div class="page-title">New bug report</div>
       <div class="page-sub" id="projSub">Describe the bug — voice or text — get a Jira-ready report.</div>
+
+      <!-- Bugs approved in Playwright Runner (js/inbox.js) -->
+      <div class="inbox-banner" id="inboxBanner" style="display:none">
+        <span id="inboxBannerLbl"></span>
+        <button class="btn btn-ghost btn-sm" onclick="showPage('inbox')">📥 Open inbox →</button>
+      </div>
 
       <div class="sub-tabs">
         <button class="sub-tab active" id="sub-single" onclick="showReportSubTab('single')">📝 Single Report</button>
@@ -176,6 +183,14 @@
         <div id="sErrArea"></div>
         <div id="sResArea"></div>
       </div><!-- /#report-batch -->
+    </div>
+
+    <!-- INBOX — bugs handed over by Playwright Runner (js/inbox.js) -->
+    <div class="page" id="page-inbox">
+      <div class="page-title">Inbox</div>
+      <div class="page-sub">Bugs approved in Playwright Runner. <b>Load into report</b> puts the description and the screenshot / screen recording into Single Report — then press <b>Generate bug report</b>.</div>
+      <button class="btn btn-ghost btn-sm" id="inboxNotifyBtn" onclick="enableInboxNotifications()" style="display:none;margin-bottom:1rem">🔔 Enable desktop notifications</button>
+      <div id="inboxList"></div>
     </div>
 
     <!-- HISTORY -->
@@ -549,6 +564,7 @@
 <script src="js/attachments.js?v=attachments2"></script>
 <script src="js/session.js?v=providers"></script>
 <script src="js/context.js?v=transcribe-v2"></script>
+<script src="js/inbox.js?v=inbox1"></script>
 <script src="js/app.js?v=providers"></script>
 </body>
 </html>

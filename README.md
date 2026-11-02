@@ -14,6 +14,7 @@ AI-powered bug report generator for QA teams. Dictate or type a bug description 
 - 📝 **Single + Batch sub-tabs** — Report tab splits into **Single Report** (one bug at a time) and **Batch Report** (multiple cards, generate all in parallel)
 - 🎙 **Floating dictation controller** — a Picture-in-Picture window on Batch with `+ Add bug` / `Pause` / `Stop` — dictate Bug #1, tap `+ Add bug`, dictate Bug #2, etc., without ever leaving the floating window
 - ✏️ **Inline editing** — every generated field and template-driven section is click-to-edit on Report, Batch and History. Copy / Push to Jira always use the latest edits
+- 📥 **Inbox from Playwright Runner** — bugs approved in Playwright Runner (failed test-case steps) arrive with a screenshot and a screen recording; **Load into report** fills Single Report, you press Generate
 - 🕓 **History** — last 20 reports stored locally; expand, copy, re-push to Jira, edit inline, or delete
 - 🔗 **Ticket terminology** — paste a Jira ticket URL on Report or Session and the agent mirrors that ticket's exact wording
 - 📋 **Bug template** — upload an existing bug and let AI auto-extract your project's writing conventions
@@ -226,6 +227,23 @@ History item can't re-upload them.
 are re-compressed to fit; videos can't be). Open the app via
 `serve.command` / `serve.bat` — their built-in **local proxy** has no size
 limit and is used for uploads automatically.
+
+## 📥 Inbox (bugs from Playwright Runner)
+
+[Playwright Runner](../Playwright-Runner) runs manual test cases with Playwright + Claude. When you
+approve a bug candidate there, it is written to this project's **`inbox/<id>/`** folder
+(`bug.json` with the raw description + `*-failure.png` + `*-recording.webm`), or POSTed to
+`/api/inbox` when the runner can't reach the folder.
+
+- Works when the app is opened through **`serve.command`** (`serve.py`) — it lists the inbox at
+  `GET /api/inbox`. On `file://` or Vercel the Inbox stays hidden.
+- The app polls every few seconds: new items show a **📥 Inbox** badge in the sidebar, a toast, a
+  banner on Report and the count in the tab title. *🔔 Enable desktop notifications* on the Inbox page
+  adds an OS notification when the tab is in the background.
+- **↓ Load into report** switches to Single Report (Composite off), puts the description into the
+  text box and both files into 📎 — review, then **Generate bug report** / **Push to Jira**.
+- Loaded or dismissed items move to `inbox/_done/` (git-ignored with the rest of `inbox/`).
+- `serve.ps1` (Windows) doesn't serve the inbox yet — on Windows run `serve.py` instead.
 
 ## Composite bug (several issues in one ticket)
 

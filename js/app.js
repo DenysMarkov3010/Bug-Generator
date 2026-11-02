@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof setCompositeMode === 'function') setCompositeMode(compositeMode, false);
   if (typeof initAttachmentInput === 'function') initAttachmentInput();
   if (typeof renderContextWords === 'function') renderContextWords();
+  if (typeof initInbox === 'function') initInbox();
   maybeShowInstallBanner();
   registerVoiceServiceWorker();
 

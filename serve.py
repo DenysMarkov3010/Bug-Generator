@@ -27,6 +27,12 @@
 # proxy (GET /api/jira/ping) and uploads attachments through it, with no
 # size limit. Only loopback clients are served.
 #
+# /api/inbox is the hand-off from Playwright Runner: approved bugs arrive as
+# inbox/<id>/bug.json + screenshot / recording (written straight into the
+# folder by the runner, or POSTed here). The app polls GET /api/inbox, shows
+# a notification and loads an item into Single Report on request; POST
+# /api/inbox/<id>/done moves it to inbox/_done/. Loopback clients only.
+#
 # POST /api/ai-log appends one AI-call record (provider, model, tokens,
 # cost - never report text) as a JSON line to logs/ai-usage.jsonl.
 # =========================================================================
@@ -35,6 +41,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import socket
 import socketserver
 import sys
@@ -43,6 +50,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 import uuid
+from datetime import datetime, timezone
 
 PORT = int(os.environ.get("BRA_PORT", "8765"))
 HOST = os.environ.get("BRA_HOST", "")  # "" = every loopback family
@@ -56,6 +64,10 @@ UPLOAD_PATH = re.compile(r"^/rest/api/3/issue/[A-Za-z0-9_-]+/attachments$")
 # that uuid is what an ADF "media" node needs to show the file inline.
 MEDIA_ID = re.compile(r"/file/([0-9a-fA-F-]{36})/")
 LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+INBOX = os.path.join(ROOT, "inbox")
+INBOX_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+INBOX_FILE = re.compile(r"^[^/\\]{1,160}$")
 
 AI_LOG = os.path.join(ROOT, "logs", "ai-usage.jsonl")
 AI_LOG_FIELDS = ("ts", "purpose", "provider", "model", "inputTokens", "outputTokens",
@@ -85,25 +97,107 @@ def jira_call(base, email, token, path, method="GET", json_body=None, data=None,
         return e.code, e.read(), e.headers
 
 
+# ---- inbox (bugs from Playwright Runner) ----------------------------------
+def inbox_list():
+    items = []
+    if not os.path.isdir(INBOX):
+        return items
+    for name in os.listdir(INBOX):
+        meta_path = os.path.join(INBOX, name, "bug.json")
+        if name.startswith("_") or not INBOX_ID.match(name) or not os.path.isfile(meta_path):
+            continue
+        try:
+            with open(meta_path, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            continue
+        files = []
+        for fm in meta.get("files") or []:
+            fname = str(fm.get("name") or "")
+            if INBOX_FILE.match(fname) and os.path.isfile(os.path.join(INBOX, name, fname)):
+                files.append({"name": fname, "type": fm.get("type") or "", "size": fm.get("size") or 0,
+                              "url": f"/inbox/{urllib.parse.quote(name)}/{urllib.parse.quote(fname)}"})
+        items.append({
+            "id": name,
+            "source": meta.get("source") or "",
+            "createdAt": meta.get("createdAt") or "",
+            "title": meta.get("title") or "Untitled bug",
+            "severity": meta.get("severity") or "",
+            "caseId": meta.get("caseId") or "",
+            "caseTitle": meta.get("caseTitle") or "",
+            "text": meta.get("text") or "",
+            "files": files,
+        })
+    items.sort(key=lambda i: i["createdAt"])
+    return items
+
+
+def inbox_add(src):
+    item_id = str(src.get("id") or "bug-" + uuid.uuid4().hex[:8])
+    if not INBOX_ID.match(item_id):
+        raise ValueError("Bad inbox id")
+    folder = os.path.join(INBOX, item_id)
+    os.makedirs(folder, exist_ok=True)
+    files = []
+    for fm in src.get("files") or []:
+        fname = os.path.basename(str(fm.get("name") or ""))
+        if not INBOX_FILE.match(fname) or fname == "bug.json":
+            continue
+        with open(os.path.join(folder, fname), "wb") as f:
+            f.write(base64.b64decode(fm.get("data") or ""))
+        files.append({"name": fname, "type": fm.get("type") or "", "size": fm.get("size") or 0})
+    meta = {k: src.get(k) for k in ("source", "title", "severity", "caseId", "caseTitle", "text")}
+    meta.update({"id": item_id, "files": files,
+                 "createdAt": src.get("createdAt") or datetime.now(timezone.utc).isoformat()})
+    # bug.json last: its presence marks the item as complete.
+    with open(os.path.join(folder, "bug.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    return {"ok": True, "id": item_id}
+
+
+def inbox_done_item(item_id):
+    src = os.path.join(INBOX, item_id)
+    if not os.path.isdir(src):
+        return {"ok": True}
+    dest_root = os.path.join(INBOX, "_done")
+    os.makedirs(dest_root, exist_ok=True)
+    dest = os.path.join(dest_root, item_id)
+    if os.path.exists(dest):
+        shutil.rmtree(dest, ignore_errors=True)
+    shutil.move(src, dest)
+    return {"ok": True}
+
+
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
     # ---- local Jira proxy ------------------------------------------------
     def do_GET(self):
-        if self.path.split("?")[0] == "/api/jira/ping":
+        route = self.path.split("?")[0]
+        if route == "/api/jira/ping":
             return self._json(200, {"ok": True, "proxy": "local"})
+        if route == "/api/inbox" or route.startswith("/inbox/"):
+            if self.client_address[0] not in LOOPBACK:
+                return self._json(403, {"error": "Inbox serves this computer only"})
+            if route == "/api/inbox":
+                return self._json(200, {"items": inbox_list()})
         return super().do_GET()
 
     def do_POST(self):
         route = self.path.split("?")[0]
-        if route not in ("/api/jira", "/api/jira/upload", "/api/ai-log"):
+        inbox_done = re.match(r"^/api/inbox/([A-Za-z0-9_-]+)/done$", route)
+        if route not in ("/api/jira", "/api/jira/upload", "/api/ai-log", "/api/inbox") and not inbox_done:
             return self._json(404, {"error": "Not found"})
         if self.client_address[0] not in LOOPBACK:
             return self._json(403, {"error": "Local proxy serves this computer only"})
         try:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length else b""
+            if inbox_done:
+                return self._json(200, inbox_done_item(inbox_done.group(1)))
+            if route == "/api/inbox":
+                return self._json(200, inbox_add(json.loads(raw or b"{}")))
             if route == "/api/ai-log":
                 return self._ai_log(json.loads(raw or b"{}"))
             if route == "/api/jira/upload":

@@ -21,6 +21,9 @@ function showPage(n) {
   if (n === 'context' && typeof renderContextWords === 'function') {
     renderContextWords();
   }
+  if (n === 'inbox' && typeof renderInbox === 'function') {
+    renderInbox();
+  }
 }
 
 // ── Report sub-tabs (Single Report / Batch Report) ────────────────────────

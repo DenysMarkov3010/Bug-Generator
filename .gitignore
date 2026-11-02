@@ -20,3 +20,9 @@ logs/
 # Local exports / downloads.
 bra-*.json
 .env*
+
+# Bugs handed over by Playwright Runner.
+inbox/
+
+# Python bytecode.
+__pycache__/
