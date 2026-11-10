@@ -10,7 +10,7 @@
        fallback stack instead of hanging on a white screen. -->
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=DM+Sans:wght@300;400;500&display=swap"
         rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="css/styles.css?v=providers" />
+  <link rel="stylesheet" href="css/styles.css?v=issue-att" />
 </head>
 <body>
 <div class="app">
@@ -112,7 +112,7 @@
       </div>
 
       <div class="field" id="compositeField" style="display:none">
-        <label class="lbl">Issues — type, or dictate with 🎙 on a section · "+ Next issue" in the floating window</label>
+        <label class="lbl">Issues — type, or dictate with 🎙 on a section · 📎 attaches files to that issue · "+ Next issue" in the floating window</label>
         <div id="compositeIssues"></div>
         <button class="btn btn-ghost" onclick="addCompositeIssue()" style="width:100%;justify-content:center;border-style:dashed">+ Add issue</button>
       </div>
@@ -120,11 +120,11 @@
       <!-- Screenshots / screen recordings (attachments.js). Drop anywhere on
            this tab, click to choose, or paste a screenshot. -->
       <div class="field attach-zone" id="attachZone">
-        <div class="attach-drop" onclick="document.getElementById('attachInput').click()">
-          <div class="attach-drop-title">📎 Screenshots &amp; screen recordings — drop here, click to choose, or paste (⌘V / Ctrl+V)</div>
+        <div class="attach-drop" onclick="pickAttachments(null)">
+          <div class="attach-drop-title" id="attachDropTitle">📎 Screenshots &amp; screen recordings — drop here, click to choose, or paste (⌘V / Ctrl+V)</div>
           <div class="attach-drop-hint">PNG · JPG · MP4 (Windows Game Bar / Snipping Tool) · MOV · WEBM · MKV. Text is optional — the AI reads steps from the video. Files are attached to the Jira ticket. Test data only: files are sent to the AI provider.</div>
         </div>
-        <input type="file" id="attachInput" multiple accept="image/*,video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv" style="display:none" onchange="addAttachmentFiles(this.files);this.value=''"/>
+        <input type="file" id="attachInput" multiple accept="image/*,video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv" style="display:none" onchange="addAttachmentFiles(this.files, attachPickIssue);this.value=''"/>
         <div id="attachList" class="attach-list"></div>
       </div>
 
@@ -557,11 +557,11 @@
 <script src="js/voice.js?v=providers"></script>
 <script src="js/template.js?v=providers"></script>
 <script src="js/editable.js?v=composite"></script>
-<script src="js/ai.js?v=providers"></script>
+<script src="js/ai.js?v=issue-att"></script>
 <script src="js/jira.js?v=attachments2"></script>
 <script src="js/history.js?v=attachments2"></script>
-<script src="js/composite.js?v=attachments2"></script>
-<script src="js/attachments.js?v=attachments2"></script>
+<script src="js/composite.js?v=issue-att"></script>
+<script src="js/attachments.js?v=issue-att"></script>
 <script src="js/session.js?v=providers"></script>
 <script src="js/context.js?v=transcribe-v2"></script>
 <script src="js/inbox.js?v=inbox1"></script>

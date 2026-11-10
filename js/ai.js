@@ -83,7 +83,8 @@ ${attachments}
 - The written description, when present, has priority; attachments complete it. If there is no written description, build the whole report from the attachments.
 - Never present a guess as fact: when a step, precondition or expected result is your inference rather than something the user wrote or the attachments visibly show, append " (inferred — verify)" to it.
 - ${composite
-    ? `Every "issues" entry gets "attachments": [numbers of the attachments that show THIS issue] (each attachment belongs to at most one issue) and "attachmentsAfter": ${slotIds} — the section right after which those files are embedded in the Jira ticket. Follow the project rules about where screenshots / videos go; if they say nothing, use the actual-result section.`
+    ? `Every "issues" entry gets "attachments": [numbers of the attachments that show THIS issue] (each attachment belongs to at most one issue) and "attachmentsAfter": ${slotIds} — the section right after which those files are embedded in the Jira ticket. Follow the project rules about where screenshots / videos go; if they say nothing, use the actual-result section.
+- An attachment listed as "attached by the user to Issue #N" belongs to that issue: use it as evidence for Issue #N only and always list it in that issue's "attachments". Match the remaining attachments to issues yourself.`
     : `Add "attachmentsAfter": ${slotIds} — the section right after which the attached files are embedded in the Jira ticket. Follow the project rules about where screenshots / videos go; if they say nothing, use the actual-result section.`}` : '';
 
   if (isGherkin) {

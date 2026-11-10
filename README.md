@@ -256,6 +256,13 @@ Fill each one separately:
   🎙 while recording to move the mic there); the big mic records into the
   highlighted section. In the floating window, **+ Next issue** finishes the
   current issue and keeps recording into a new one — no need to stop.
+- **Attach** screenshots / recordings to a section — **📎 Attach** on it, drop
+  files onto it, or paste (⌘V / Ctrl+V) while typing in it. These files are
+  pinned to that issue: the AI reads them as its evidence and Push embeds
+  them in its Expand. A section with files but no text is still sent (the AI
+  builds that issue from its files). Files in the shared **📎** zone below
+  are matched to issues by the AI. Removing a section moves its files to the
+  shared zone.
 
 **Generate** makes one AI call for all issues and returns an umbrella
 **Summary** (the Jira title) plus one block per issue with its own title and

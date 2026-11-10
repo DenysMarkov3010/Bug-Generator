@@ -234,6 +234,9 @@ a.lwi-open:hover{background:var(--accent-dim)}
 .ci-in-status{flex:1;font-size:11px;font-family:'IBM Plex Mono',monospace;color:var(--dim)}
 .ci-in.rec .ci-in-status{color:var(--red)}
 .ci-in textarea{width:100%}
+.ci-in.drag{border-color:var(--accent);background:var(--accent-dim)}
+.ci-att{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}
+.ci-att-hint{font-size:11px;color:var(--dim);font-family:'IBM Plex Mono',monospace}
 .ci-mic{width:30px;height:30px;border-radius:50%;border:0.5px solid var(--border-md);background:var(--surface2);color:var(--text);font-size:14px;line-height:1;cursor:pointer;flex-shrink:0;transition:background .15s,border-color .15s}
 .ci-mic:hover{background:var(--surface3)}
 .ci-mic.rec{background:var(--red-dim);border-color:var(--red);animation:pulse 1.1s ease-in-out infinite}

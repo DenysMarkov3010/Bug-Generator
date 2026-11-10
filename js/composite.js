@@ -6,7 +6,8 @@
 // (Preconditions / Steps / AR / ER, or the Gherkin equivalent).
 //
 // Input sections are { id, text } objects in `compositeIssues` (state.js);
-// the textarea of a section is #ci-txt-<id>. The textareas are the source of
+// the textarea of a section is #ci-txt-<id>, its own attachments list is
+// #ci-att-<id> (files pinned to the issue — see attachments.js). The textareas are the source of
 // truth while typing / dictating — syncCompositeFromDom() pulls them back
 // into the objects before every re-render.
 //
@@ -47,6 +48,8 @@ function setCompositeMode(on, save = true) {
     compositeActiveId = compositeIssues[seed ? 1 : 0].id;
   }
   if (on) renderCompositeIssues();
+  // Pinned files show under their issue in Composite, in the shared list otherwise.
+  if (typeof renderAttachments === 'function') renderAttachments();
 }
 
 // ── input sections ────────────────────────────────────────────────────────
@@ -73,8 +76,14 @@ function renderCompositeIssues() {
         ${compositeIssues.length > 1 ? `<button class="rule-del" onclick="removeCompositeIssue(${it.id})" title="Remove Issue #${idx + 1}">×</button>` : ''}
       </div>
       <textarea id="ci-txt-${it.id}" rows="3" placeholder="Describe issue #${idx + 1} — what you did, what happened, what should happen…" onfocus="setCompositeActive(${it.id})">${esc(it.text)}</textarea>
+      <div class="ci-att">
+        <button class="btn btn-ghost btn-sm" onclick="pickAttachments(${it.id})" title="Attach screenshots / recordings to Issue #${idx + 1}">📎 Attach</button>
+        <span class="ci-att-hint">or drop files on this issue · paste (⌘V / Ctrl+V) while typing in it</span>
+      </div>
+      <div class="attach-list" id="ci-att-${it.id}"></div>
     </div>`).join('');
   refreshCompositeDictationState();
+  if (typeof renderAttachments === 'function') renderAttachments();
 }
 
 // Returns the new section's id (the PiP "+ Next issue" needs it).
@@ -97,6 +106,7 @@ function addCompositeIssue(opts) {
 function removeCompositeIssue(id) {
   if (typeof isRec !== 'undefined' && isRec && typeof dictTargetId !== 'undefined' && dictTargetId === 'ci-txt-' + id) stopRec();
   syncCompositeFromDom();
+  if (typeof releaseIssueAttachments === 'function') releaseIssueAttachments(id);
   compositeIssues = compositeIssues.filter(it => it.id !== id);
   renderCompositeIssues();
 }
@@ -161,27 +171,29 @@ function refreshCompositeDictationState() {
 // with composite:true spells out the schema).
 async function generateComposite() {
   syncCompositeFromDom();
-  const filled = compositeIssues.map(it => (it.text || '').trim()).filter(Boolean);
+  // An issue goes to the AI when it has text OR its own attachments; the
+  // sent ones are numbered Issue #1, #2, … in this order.
+  const sent = compositeIssues.filter(it => (it.text || '').trim() || (typeof issueHasAttachments === 'function' && issueHasAttachments(it.id)));
   const withFiles = typeof hasReportAttachments === 'function' && hasReportAttachments();
-  if (!filled.length && !withFiles) { showErr('Describe at least one issue — type or dictate into the Issue sections, or attach screenshots / recordings.'); return; }
+  if (!sent.length && !withFiles) { showErr('Describe at least one issue — type or dictate into the Issue sections, or attach screenshots / recordings.'); return; }
   if (!apiKey) { promptKey(); return; }
 
   const btn = document.getElementById('genBtn');
   btn.disabled = true;
-  btn.innerHTML = `<span class="spinner"></span> Analyzing ${filled.length || ''} issue${filled.length === 1 ? '' : 's'}…`;
+  btn.innerHTML = `<span class="spinner"></span> Analyzing ${sent.length || ''} issue${sent.length === 1 ? '' : 's'}…`;
   document.getElementById('errArea').innerHTML = '';
   document.getElementById('resArea').innerHTML = '';
 
   const isGherkin = reportFormat === 'gherkin';
   // Without written issues the model splits the attachments into issues
   // itself (one per highlighted area / separate problem).
-  const userText = filled.length
-    ? filled.map((t, i) => `Issue #${i + 1}:\n${t}`).join('\n\n')
+  const userText = sent.length
+    ? sent.map((it, i) => `Issue #${i + 1}:\n${(it.text || '').trim() || '(No written description — build this issue from its attachments.)'}`).join('\n\n')
     : 'No written issues — identify each separate issue shown in the attachments (one per highlighted area or distinct problem) and number them Issue #1, Issue #2, …';
 
   try {
     const files = withFiles
-      ? await prepareAttachmentsForAi(msg => { btn.innerHTML = `<span class="spinner"></span> ${esc(msg)}`; })
+      ? await prepareAttachmentsForAi(msg => { btn.innerHTML = `<span class="spinner"></span> ${esc(msg)}`; }, sent.map(it => it.id))
       : null;
     if (files) btn.innerHTML = '<span class="spinner"></span> Analyzing…';
     const sys = buildSystemPrompt({ isGherkin, composite: true, attachments: files ? files.prompt : '' });
@@ -189,7 +201,7 @@ async function generateComposite() {
     // JSON isn't cut off mid-way.
     let usage = null;
     const raw = await callAi(sys, userText, {
-      maxTokens: Math.min(8000, 1600 * Math.max(2, filled.length)),
+      maxTokens: Math.min(8000, 1600 * Math.max(2, sent.length)),
       images: files ? files.images : [],
       purpose: 'composite',
       onUsage: u => { usage = u; },
@@ -199,8 +211,8 @@ async function generateComposite() {
     if (files) applyAttachmentsToReport(lastRep, files, isGherkin);
     renderResult(lastRep);
     addToHistory(lastRep, reportFormat);
-    if (filled.length && lastRep.issues.length !== filled.length) {
-      toast(`⚠ You described ${filled.length} issues but the AI returned ${lastRep.issues.length} — check the report`);
+    if (sent.length && lastRep.issues.length !== sent.length) {
+      toast(`⚠ You described ${sent.length} issues but the AI returned ${lastRep.issues.length} — check the report`);
     }
   } catch (e) {
     showErr('Error: ' + e.message);

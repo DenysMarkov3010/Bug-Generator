@@ -5,6 +5,10 @@
 //                Videos are decoded by the browser itself: MP4 (Windows Game
 //                Bar, Snipping Tool, OBS remux), MOV (macOS ⌘⇧5), WebM, and
 //                MKV when its codec is supported.
+//                In Composite mode every Issue section takes its own files
+//                too (📎, drop onto the section, or paste while typing in it):
+//                those are pinned to that issue (a.issueId); files in the
+//                shared zone are matched to issues by the AI.
 //   2. AI      — images are downscaled; a video becomes a set of key frames
 //                (every settled screen change + periodic ones, with
 //                timestamps), because Claude takes images, not video. They
@@ -20,8 +24,9 @@
 // an `attachmentKey` into attachmentFiles. History persists the metadata,
 // so a reloaded History item can't re-upload — the push says so.
 
-let reportAttachments = [];   // input: { id, file, name, kind, size, url, thumb, duration, error }
+let reportAttachments = [];   // input: { id, file, name, kind, size, url, thumb, duration, error, issueId }
 let attachCounter = 0;
+let attachPickIssue = null;   // Issue the hidden file picker is choosing for (null = shared zone)
 const attachmentFiles = new Map();   // report.attachmentKey → File[]
 
 const AI_IMAGE_MAX        = 1568;   // px, long side — Claude's sweet spot
@@ -65,14 +70,43 @@ function fmtClock(s) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+// Files pinned to a Composite issue only count as such while Composite is on
+// and the issue still exists; otherwise they behave like shared-zone files.
+function attachmentIssueId(a) {
+  if (typeof compositeMode === 'undefined' || !compositeMode || a.issueId == null) return null;
+  return compositeIssues.some(it => it.id === a.issueId) ? a.issueId : null;
+}
+
+function issueHasAttachments(issueId) {
+  return reportAttachments.some(a => !a.error && attachmentIssueId(a) === issueId);
+}
+
+// Display / AI order: in Composite mode issue by issue, then the shared zone.
+function orderedAttachments(issueOrder) {
+  if (!issueOrder) return reportAttachments.slice();
+  const out = [];
+  issueOrder.forEach(id => reportAttachments.forEach(a => { if (attachmentIssueId(a) === id) out.push(a); }));
+  reportAttachments.forEach(a => { if (!out.includes(a)) out.push(a); });
+  return out;
+}
+
+function compositeIssueOrder() {
+  return (typeof compositeMode !== 'undefined' && compositeMode) ? compositeIssues.map(it => it.id) : null;
+}
+
 // ── input ─────────────────────────────────────────────────────────────────
-function addAttachmentFiles(fileList) {
+function pickAttachments(issueId) {
+  attachPickIssue = issueId == null ? null : issueId;
+  document.getElementById('attachInput').click();
+}
+
+function addAttachmentFiles(fileList, issueId = null) {
   const files = [...(fileList || [])];
   const skipped = [];
   files.forEach(file => {
     const kind = attachmentKind(file);
     if (!kind) { skipped.push(file.name); return; }
-    const a = { id: ++attachCounter, file, name: file.name || `pasted-${attachCounter}.png`, kind, size: file.size, url: URL.createObjectURL(file) };
+    const a = { id: ++attachCounter, file, name: file.name || `pasted-${attachCounter}.png`, kind, size: file.size, url: URL.createObjectURL(file), issueId };
     reportAttachments.push(a);
     if (kind === 'video') probeVideo(a);
   });
@@ -93,22 +127,53 @@ function clearAttachments() {
   renderAttachments();
 }
 
+// A removed Composite issue hands its files back to the shared zone.
+function releaseIssueAttachments(issueId) {
+  const moved = reportAttachments.filter(a => a.issueId === issueId);
+  moved.forEach(a => { a.issueId = null; });
+  if (moved.length) toast(`📎 ${moved.length} file${moved.length === 1 ? '' : 's'} moved to the shared attachments`);
+}
+
+function attachmentChipHtml(a, n) {
+  const thumb = a.kind === 'image'
+    ? `<img src="${a.url}" alt="">`
+    : (a.thumb ? `<img src="${a.thumb}" alt="">` : '<span class="att-icon">🎬</span>');
+  const meta = a.error
+    ? `<span class="att-err">${esc(a.error)}</span>`
+    : `${a.kind === 'video' ? '🎬 ' + (a.duration ? fmtClock(a.duration) + ' · ' : 'reading… · ') : '🖼 '}${fmtSize(a.size)}`;
+  return `<div class="att-chip${a.error ? ' att-bad' : ''}">
+    <div class="att-thumb">${thumb}</div>
+    <div class="att-info"><div class="att-name" title="${esc(a.name)}">${n ? '#' + n + ' ' : ''}${esc(a.name)}</div><div class="att-meta">${meta}</div></div>
+    <button class="rule-del" onclick="removeAttachment(${a.id})" title="Remove">×</button>
+  </div>`;
+}
+
+// Shared zone + every Composite issue's own list. Chip numbers follow the
+// order the AI sees them in (prepareAttachmentsForAi).
 function renderAttachments() {
-  const list = document.getElementById('attachList');
-  if (!list) return;
-  list.innerHTML = reportAttachments.map((a, i) => {
-    const thumb = a.kind === 'image'
-      ? `<img src="${a.url}" alt="">`
-      : (a.thumb ? `<img src="${a.thumb}" alt="">` : '<span class="att-icon">🎬</span>');
-    const meta = a.error
-      ? `<span class="att-err">${esc(a.error)}</span>`
-      : `${a.kind === 'video' ? '🎬 ' + (a.duration ? fmtClock(a.duration) + ' · ' : 'reading… · ') : '🖼 '}${fmtSize(a.size)}`;
-    return `<div class="att-chip${a.error ? ' att-bad' : ''}">
-      <div class="att-thumb">${thumb}</div>
-      <div class="att-info"><div class="att-name" title="${esc(a.name)}">#${i + 1} ${esc(a.name)}</div><div class="att-meta">${meta}</div></div>
-      <button class="rule-del" onclick="removeAttachment(${a.id})" title="Remove">×</button>
-    </div>`;
-  }).join('');
+  const order = compositeIssueOrder();
+  const nums = new Map();
+  orderedAttachments(order).filter(a => !a.error).forEach((a, i) => nums.set(a, i + 1));
+  const chips = list => list.map(a => attachmentChipHtml(a, nums.get(a))).join('');
+
+  const shared = document.getElementById('attachList');
+  if (shared) shared.innerHTML = chips(reportAttachments.filter(a => attachmentIssueId(a) == null));
+  const title = document.getElementById('attachDropTitle');
+  if (title) title.textContent = order
+    ? '📎 Shared screenshots & recordings — the AI matches them to issues. Use 📎 on an issue to pin a file to it.'
+    : '📎 Screenshots & screen recordings — drop here, click to choose, or paste (⌘V / Ctrl+V)';
+  (order || []).forEach(id => {
+    const el = document.getElementById('ci-att-' + id);
+    if (el) el.innerHTML = chips(reportAttachments.filter(a => attachmentIssueId(a) === id));
+  });
+}
+
+// The Composite issue section an event / element belongs to (null outside).
+function issueIdAt(el) {
+  if (typeof compositeMode === 'undefined' || !compositeMode || !el || !el.closest) return null;
+  const box = el.closest('.ci-in');
+  const id = box ? parseInt(box.id.replace('ci-', ''), 10) : NaN;
+  return compositeIssues.some(it => it.id === id) ? id : null;
 }
 
 // Wire paste + drag & drop. Paste only takes FILES (a screenshot in the
@@ -122,8 +187,11 @@ function initAttachmentInput() {
     const files = [...((e.clipboardData && e.clipboardData.files) || [])].filter(attachmentKind);
     if (!files.length) return;
     e.preventDefault();
-    addAttachmentFiles(files);
-    toast(`📎 Attached ${files.length} file${files.length === 1 ? '' : 's'} from clipboard`);
+    // Pasting while typing in a Composite issue pins the files to it.
+    const issueId = issueIdAt(document.activeElement);
+    addAttachmentFiles(files, issueId);
+    const where = issueId != null ? ` to Issue #${compositeIssues.findIndex(it => it.id === issueId) + 1}` : '';
+    toast(`📎 Attached ${files.length} file${files.length === 1 ? '' : 's'} from clipboard${where}`);
   });
 
   const area = document.getElementById('report-single');
@@ -131,15 +199,26 @@ function initAttachmentInput() {
   if (!area || !zone) return;
   let depth = 0;
   const hasFiles = e => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
-  area.addEventListener('dragenter', e => { if (!hasFiles(e)) return; depth++; zone.classList.add('drag'); });
-  area.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; zone.classList.remove('drag'); } });
-  area.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  // Highlight where the drop will land: the issue section under the cursor,
+  // or the shared zone anywhere else on the tab.
+  const markTarget = issueId => {
+    zone.classList.toggle('drag', issueId == null);
+    document.querySelectorAll('.ci-in.drag').forEach(el => el.classList.remove('drag'));
+    if (issueId != null) document.getElementById('ci-' + issueId)?.classList.add('drag');
+  };
+  const unmark = () => {
+    zone.classList.remove('drag');
+    document.querySelectorAll('.ci-in.drag').forEach(el => el.classList.remove('drag'));
+  };
+  area.addEventListener('dragenter', e => { if (!hasFiles(e)) return; depth++; markTarget(issueIdAt(e.target)); });
+  area.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; unmark(); } });
+  area.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); markTarget(issueIdAt(e.target)); });
   area.addEventListener('drop', e => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     depth = 0;
-    zone.classList.remove('drag');
-    addAttachmentFiles(e.dataTransfer.files);
+    unmark();
+    addAttachmentFiles(e.dataTransfer.files, issueIdAt(e.target));
   });
 }
 
@@ -327,8 +406,10 @@ async function extractVideoFrames(a, maxFrames, onProgress) {
 // Returns { prompt, images: [{ label, dataUrl }], files } or null.
 // `prompt` lists the attachments for the system prompt; every image is
 // preceded by its label in the user message (see callAi).
-async function prepareAttachmentsForAi(onStatus) {
-  const usable = reportAttachments.filter(a => !a.error);
+// `issueOrder` (Composite) = ids of the issue sections sent as Issue #1, #2, …
+// Files pinned to one of them are labelled with it and carry `issueIndex`.
+async function prepareAttachmentsForAi(onStatus, issueOrder) {
+  const usable = orderedAttachments(issueOrder).filter(a => !a.error);
   if (!usable.length) return null;
   const imgs = usable.filter(a => a.kind === 'image');
   const vids = usable.filter(a => a.kind === 'video');
@@ -336,15 +417,22 @@ async function prepareAttachmentsForAi(onStatus) {
     ? Math.max(MIN_FRAMES_PER_VIDEO, Math.min(MAX_FRAMES_PER_VIDEO, Math.floor((MAX_AI_IMAGES - imgs.length) / vids.length)))
     : 0;
 
+  const issueIndexOf = a => {
+    const k = issueOrder ? issueOrder.indexOf(attachmentIssueId(a)) : -1;
+    return k >= 0 ? k : null;
+  };
   const images = [];
   const lines = [];
   for (let i = 0; i < usable.length; i++) {
     const a = usable[i];
     const n = i + 1;
+    const k = issueIndexOf(a);
+    const tag = k != null ? ` (Issue #${k + 1})` : '';
+    const pinned = k != null ? ` — attached by the user to Issue #${k + 1}` : '';
     if (a.kind === 'image') {
       if (onStatus) onStatus(`Reading ${a.name}…`);
-      images.push({ label: `Attachment #${n} — screenshot "${a.name}"`, dataUrl: await imageDataUrl(a.url, AI_IMAGE_MAX, 0.88) });
-      lines.push(`#${n} screenshot "${a.name}"`);
+      images.push({ label: `Attachment #${n}${tag} — screenshot "${a.name}"`, dataUrl: await imageDataUrl(a.url, AI_IMAGE_MAX, 0.88) });
+      lines.push(`#${n} screenshot "${a.name}"${pinned}`);
     } else {
       let res;
       try {
@@ -352,14 +440,18 @@ async function prepareAttachmentsForAi(onStatus) {
       } catch (e) {
         throw new Error(`${a.name}: ${e.message}`);
       }
-      res.frames.forEach((f, k) => images.push({
-        label: `Attachment #${n} — screen recording "${a.name}", frame ${k + 1}/${res.frames.length} at ${fmtClock(f.t)}`,
+      res.frames.forEach((f, j) => images.push({
+        label: `Attachment #${n}${tag} — screen recording "${a.name}", frame ${j + 1}/${res.frames.length} at ${fmtClock(f.t)}`,
         dataUrl: f.dataUrl,
       }));
-      lines.push(`#${n} screen recording "${a.name}" — ${fmtClock(res.duration)} long, shown as ${res.frames.length} frames in chronological order, each labelled with its timestamp (no audio)`);
+      lines.push(`#${n} screen recording "${a.name}" — ${fmtClock(res.duration)} long, shown as ${res.frames.length} frames in chronological order, each labelled with its timestamp (no audio)${pinned}`);
     }
   }
-  return { prompt: lines.join('\n'), images, files: usable.map(a => ({ file: a.file, name: a.name, kind: a.kind, size: a.size })) };
+  return {
+    prompt: lines.join('\n'),
+    images,
+    files: usable.map(a => ({ file: a.file, name: a.name, kind: a.kind, size: a.size, issueIndex: issueIndexOf(a) })),
+  };
 }
 
 // Sections a file can be embedded after, for the current format.
@@ -394,6 +486,15 @@ function applyAttachmentsToReport(r, prepared, isGherkin) {
 
   if (Array.isArray(r.issues)) {
     const taken = new Set();
+    // Files the user pinned to an issue stay there, whatever the model says.
+    const last = r.issues.length - 1;
+    files.forEach((f, i) => {
+      if (f.issueIndex == null) return;
+      const m = meta[i];
+      m.issue = Math.min(f.issueIndex, last);
+      m.after = slot(r.issues[m.issue].attachmentsAfter);
+      taken.add(m.n);
+    });
     r.issues.forEach((issue, k) => {
       (Array.isArray(issue.attachments) ? issue.attachments : []).forEach(num => {
         const m = meta[parseInt(num, 10) - 1];
