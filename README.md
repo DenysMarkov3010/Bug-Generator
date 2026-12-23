@@ -216,6 +216,9 @@ choose, or paste a screenshot (⌘V / Ctrl+V).
   your AI rules (default: after the actual result) and, in Composite, which
   issue each file shows. Both are editable in the **📎 Attachments** block
   of the result card.
+- **Preview** — every file in that block has a thumbnail: click it to view
+  the screenshot (click again for full size) or play the recording; ← / →
+  switch files, Esc closes. Available until the page is reloaded.
 - **🚀 Push to Jira** creates the issue, uploads the original files, then
   re-writes the description with each file embedded right after its section
   (inline media; a link in the same spot if inline embedding isn't possible).
@@ -242,6 +245,8 @@ approve a bug candidate there, it is written to this project's **`inbox/<id>/`**
   adds an OS notification when the tab is in the background.
 - **↓ Load into report** switches to Single Report (Composite off), puts the description into the
   text box and both files into 📎 — review, then **Generate bug report** / **Push to Jira**.
+- `bug.json` may carry `linkedWorkItems` (`[{ relation, key, title, url }]`, as in Setup): after **Generate** they
+  appear under *Linked work items* of that report, and **Push to Jira** creates the links.
 - Loaded or dismissed items move to `inbox/_done/` (git-ignored with the rest of `inbox/`).
 - `serve.ps1` (Windows) doesn't serve the inbox yet — on Windows run `serve.py` instead.
 

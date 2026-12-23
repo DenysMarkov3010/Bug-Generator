@@ -676,6 +676,7 @@ async function generate() {
       onUsage: u => { usage = u; },
     });
     lastRep = normalizeAiResult(raw, isGherkin);
+    if (typeof applyInboxLinks === 'function') applyInboxLinks(lastRep);
     lastRep.aiUsage = usage;
     if (files) applyAttachmentsToReport(lastRep, files, isGherkin);
     renderResult(lastRep);

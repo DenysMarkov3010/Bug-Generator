@@ -103,6 +103,35 @@ function renderInbox() {
   }).join('');
 }
 
+// ── linked work items of the loaded bug ───────────────────────────────────
+// bug.json may carry `linkedWorkItems` (same shape as in Setup): the ticket
+// the bug was found in. They belong to the description in #tin, so they go
+// onto the report generated from it and are dropped once #tin is emptied or
+// another bug is loaded — never into the project defaults.
+let inboxLinks = [];
+
+async function fetchInboxLinks(id) {
+  try {
+    const r = await fetch(`/inbox/${encodeURIComponent(id)}/bug.json`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return normalizeLinkedWorkItems((await r.json()).linkedWorkItems);
+  } catch (e) {
+    toast(`⚠ Could not read the linked work items: ${e.message}`);
+    return [];
+  }
+}
+
+function clearInboxLinks() { inboxLinks = []; }
+
+// Called by generate(): the bug's own links first, then the Setup defaults
+// that do not repeat them.
+function applyInboxLinks(report) {
+  if (!inboxLinks.length) return;
+  const own = new Set(inboxLinks.map(l => l.key));
+  const rest = (report.linkedWorkItems || []).filter(l => !l.key || !own.has(l.key));
+  report.linkedWorkItems = [...inboxLinks.map(l => ({ ...l })), ...rest];
+}
+
 async function loadInboxItem(id) {
   const it = inboxItems.find(i => i.id === id);
   if (!it) return;
@@ -114,6 +143,9 @@ async function loadInboxItem(id) {
   if (typeof compositeMode !== 'undefined' && compositeMode) setCompositeMode(false);
   if (tin) tin.value = it.text;
   if (typeof clearAttachments === 'function') clearAttachments();
+  clearInboxLinks();
+  // Read before markInboxDone(): that moves the folder to inbox/_done.
+  inboxLinks = await fetchInboxLinks(id);
 
   const files = [];
   for (const f of it.files) {
@@ -129,7 +161,8 @@ async function loadInboxItem(id) {
   if (files.length && typeof addAttachmentFiles === 'function') addAttachmentFiles(files);
 
   await markInboxDone(id);
-  toast('📥 Loaded — review it and press Generate bug report');
+  const linked = inboxLinks.map(l => `${l.relation} ${l.key}`).join(', ');
+  toast(`📥 Loaded${linked ? ` · 🔗 ${linked}` : ''} — review it and press Generate bug report`);
   const gen = document.getElementById('genBtn');
   if (gen) {
     gen.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -156,6 +189,8 @@ function enableInboxNotifications() {
 }
 
 function initInbox() {
+  const tin = document.getElementById('tin');
+  if (tin) tin.addEventListener('input', () => { if (!tin.value.trim()) clearInboxLinks(); });
   if (location.protocol === 'file:') return;
   pollInbox();
   setInterval(pollInbox, INBOX_POLL_MS);

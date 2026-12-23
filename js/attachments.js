@@ -514,6 +514,148 @@ function applyAttachmentsToReport(r, prepared, isGherkin) {
   r.attachments = meta;
 }
 
+// ── preview ───────────────────────────────────────────────────────────────
+// Original file behind r.attachments[idx]. Looked up by the file's own
+// number, not its position: a report and its History copy share one File[]
+// but can have different rows removed.
+function attachmentFileOf(r, idx) {
+  const files = r && attachmentFiles.get(r.attachmentKey);
+  const meta = files && r.attachments[idx];
+  return (meta && files[(meta.n || idx + 1) - 1]) || null;
+}
+
+// One object URL per file, independent of the input chips' URLs: those are
+// revoked when the input is cleared, while the report stays on screen.
+const attachmentPreviewUrls = new WeakMap();   // File → object URL
+function attachmentPreviewUrl(file) {
+  if (!attachmentPreviewUrls.has(file)) attachmentPreviewUrls.set(file, URL.createObjectURL(file));
+  return attachmentPreviewUrls.get(file);
+}
+
+function attachmentThumbHtml(r, resultId, idx) {
+  const file = attachmentFileOf(r, idx);
+  if (!file) return '';
+  const a = r.attachments[idx];
+  const url = attachmentPreviewUrl(file);
+  const media = a.kind === 'video'
+    ? `<video src="${url}#t=0.5" preload="metadata" muted playsinline tabindex="-1"></video><span class="att-play">▶</span>`
+    : `<img src="${url}" alt="">`;
+  return `<button type="button" class="att-preview" onclick="openAttachmentViewer('${esc(resultId)}', ${idx})" title="${a.kind === 'video' ? 'Play' : 'View'} ${esc(a.name)}" aria-label="${a.kind === 'video' ? 'Play' : 'View'} ${esc(a.name)}">${media}</button>`;
+}
+
+let attachmentViewer = null;   // { resultId, idx, opener } while open
+
+function attachmentViewerEl() {
+  let el = document.getElementById('attViewer');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'attViewer';
+  el.className = 'fb-overlay att-viewer';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', 'Attachment preview');
+  el.innerHTML = `
+    <div class="att-viewer-head">
+      <span class="att-viewer-name"></span>
+      <span class="att-viewer-meta"></span>
+      <button type="button" class="fb-close" onclick="closeAttachmentViewer()" title="Close (Esc)" aria-label="Close">×</button>
+    </div>
+    <div class="att-viewer-main">
+      <button type="button" class="att-viewer-nav" onclick="stepAttachmentViewer(-1)" title="Previous (←)" aria-label="Previous">‹</button>
+      <div class="att-viewer-stage"></div>
+      <button type="button" class="att-viewer-nav" onclick="stepAttachmentViewer(1)" title="Next (→)" aria-label="Next">›</button>
+    </div>`;
+  el.addEventListener('click', e => {
+    if (e.target === el || e.target.matches('.att-viewer-main, .att-viewer-stage')) closeAttachmentViewer();
+  });
+  document.body.appendChild(el);
+  return el;
+}
+
+function openAttachmentViewer(resultId, idx) {
+  attachmentViewer = { resultId, idx, opener: document.activeElement };
+  const el = attachmentViewerEl();
+  el.classList.add('open');
+  showAttachmentInViewer();
+  el.querySelector('.fb-close').focus();
+}
+
+function showAttachmentInViewer() {
+  const target = resolveResultTarget(attachmentViewer.resultId);
+  const r = target && target.obj;
+  const idx = attachmentViewer.idx;
+  const file = r && attachmentFileOf(r, idx);
+  if (!file) { closeAttachmentViewer(); return; }
+  const a = r.attachments[idx];
+  const el = attachmentViewerEl();
+  const total = r.attachments.length;
+  el.querySelector('.att-viewer-name').textContent = a.name;
+  el.querySelector('.att-viewer-meta').textContent = (total > 1 ? `${idx + 1} / ${total} · ` : '') + fmtSize(a.size);
+  el.querySelectorAll('.att-viewer-nav').forEach(b => { b.style.visibility = total > 1 ? '' : 'hidden'; });
+
+  const stage = el.querySelector('.att-viewer-stage');
+  stopViewerVideo(stage);
+  stage.classList.remove('zoomed');
+  const media = document.createElement(a.kind === 'video' ? 'video' : 'img');
+  media.addEventListener('error', () => {
+    if (media.isConnected) stage.innerHTML = '<div class="att-viewer-err">The browser can’t show this file.</div>';
+  });
+  if (a.kind === 'video') {
+    media.controls = true;
+    media.playsInline = true;
+    media.addEventListener('loadedmetadata', async () => {
+      // Recorder WebM without a duration: seek to the end once, so the
+      // player's timeline works (same trick as openVideo).
+      if (!isFinite(media.duration)) {
+        await seekVideo(media, 1e7);
+        await seekVideo(media, 0);
+      }
+      if (media.isConnected) media.play().catch(() => {});
+    }, { once: true });
+  } else {
+    media.alt = a.name;
+    media.title = 'Click to switch between fit and full size';
+    media.addEventListener('click', () => stage.classList.toggle('zoomed'));
+  }
+  media.src = attachmentPreviewUrl(file);
+  stage.replaceChildren(media);
+}
+
+function stopViewerVideo(stage) {
+  const v = stage.querySelector('video');
+  if (v) v.pause();
+}
+
+function stepAttachmentViewer(delta) {
+  if (!attachmentViewer) return;
+  const target = resolveResultTarget(attachmentViewer.resultId);
+  const total = target && target.obj && target.obj.attachments ? target.obj.attachments.length : 0;
+  if (total < 2) return;
+  attachmentViewer.idx = (attachmentViewer.idx + delta + total) % total;
+  showAttachmentInViewer();
+}
+
+function closeAttachmentViewer() {
+  if (!attachmentViewer) return;
+  const { opener } = attachmentViewer;
+  attachmentViewer = null;
+  const el = attachmentViewerEl();
+  const stage = el.querySelector('.att-viewer-stage');
+  stopViewerVideo(stage);
+  stage.replaceChildren();
+  el.classList.remove('open');
+  if (opener && opener.isConnected) opener.focus();
+}
+
+document.addEventListener('keydown', e => {
+  if (!attachmentViewer || document.fullscreenElement) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeAttachmentViewer(); return; }
+  // A focused player keeps ← / → for seeking.
+  if (e.target.tagName === 'VIDEO') return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); stepAttachmentViewer(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); stepAttachmentViewer(1); }
+});
+
 // ── result card block ─────────────────────────────────────────────────────
 function renderAttachmentsBlock(r, resultId, isGherkin) {
   const list = Array.isArray(r && r.attachments) ? r.attachments : [];
@@ -538,6 +680,7 @@ function renderAttachmentsBlock(r, resultId, isGherkin) {
         ${MEDIA_ALIGN_OPTIONS.map(o => `<option value="${o.id}"${o.id === view.align ? ' selected' : ''}>${o.title}</option>`).join('')}
       </select>`;
     return `<div class="att-row">
+      ${attachmentThumbHtml(r, resultId, i)}
       <span class="att-row-name" title="${esc(a.name)}">${a.kind === 'video' ? '🎬' : '🖼'} ${esc(a.name)}</span>
       ${issueSel}${afterSel}${sizeIn('width', 'Width')}${sizeIn('height', 'Height')}${alignSel}
       <button class="rule-del" onclick="removeResultAttachment('${esc(resultId)}', ${i})" title="Don't attach to Jira">×</button>
@@ -579,9 +722,7 @@ function removeResultAttachment(resultId, idx) {
   const target = resolveResultTarget(resultId);
   const r = target && target.obj;
   if (!r || !Array.isArray(r.attachments)) return;
-  const files = attachmentFiles.get(r.attachmentKey);
   r.attachments.splice(idx, 1);
-  if (files) files.splice(idx, 1);
   if (target.onUpdate) target.onUpdate();
   _refreshAttachmentsBlock(resultId);
 }
@@ -635,7 +776,7 @@ async function pushReportAttachments(issueKey, r) {
   const uploaded = [];
   for (let i = 0; i < r.attachments.length; i++) {
     const meta = r.attachments[i];
-    const file = files[i];
+    const file = attachmentFileOf(r, i);
     if (!file) continue;
     toast(`⏫ Uploading ${meta.name} (${i + 1}/${r.attachments.length})…`);
     try {

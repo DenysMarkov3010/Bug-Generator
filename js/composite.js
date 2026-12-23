@@ -228,6 +228,7 @@ function clearReportInput() {
   document.getElementById('tin').value = '';
   document.getElementById('resArea').innerHTML = '';
   if (typeof clearAttachments === 'function') clearAttachments();
+  if (typeof clearInboxLinks === 'function') clearInboxLinks();
   if (!compositeMode) return;
   if (typeof isRec !== 'undefined' && isRec && String(dictTargetId).startsWith('ci-txt-')) stopRec();
   compositeIssues = [{ id: ++compositeIssueCounter, text: '' }, { id: ++compositeIssueCounter, text: '' }];
